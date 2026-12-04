@@ -1,0 +1,53 @@
+# Builds GalarNative.apk on GitHub's servers (Actions tab -> "Build APK" -> Run workflow), with scripts/build_apk_pc.sh.
+# The finished APK is attached to the run as the artifact "GalarNative-apk".
+#
+# Signing: an update installs over an earlier build only when both are signed with the same key. Put a keystore in the repository
+# secret DEBUG_KEYSTORE_B64 (base64 of the .keystore file; Settings -> Secrets and variables -> Actions) to keep the same key on every
+# build. Without it, each run makes a new debug key, and each APK has to be installed after uninstalling the previous one
+# (choose "keep game data" when the app asks).
+name: Build APK
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main, master]
+    paths-ignore: ['docs/**', 'site/**', '*.md']
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    env:
+      WORK: ${{ github.workspace }}/../psa-build
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Tools
+        run: sudo apt-get update && sudo apt-get install -y git curl python3-venv build-essential cmake ninja-build
+
+      - name: Cache downloads (NDK, SDK, .NET, Python for Android)
+        uses: actions/cache@v4
+        with:
+          path: |
+            ${{ env.WORK }}/android-ndk-r27c
+            ${{ env.WORK }}/dotnet
+            ${{ env.WORK }}/android-sdk
+            ${{ env.WORK }}/python-android
+            ${{ env.WORK }}/jdk
+          key: psa-build-tools-v1
+
+      - name: Signing key
+        env:
+          KS_B64: ${{ secrets.DEBUG_KEYSTORE_B64 }}
+        run: |
+          mkdir -p "$WORK"
+          if [ -n "$KS_B64" ]; then echo "$KS_B64" | base64 -d > "$WORK/debug.keystore"; echo "using the key from DEBUG_KEYSTORE_B64"; else echo "no DEBUG_KEYSTORE_B64: a new debug key this run"; fi
+
+      - name: Build
+        run: bash scripts/build_apk_pc.sh
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: GalarNative-apk
+          path: ${{ env.WORK }}/*.apk
+          if-no-files-found: error
